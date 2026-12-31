@@ -252,12 +252,54 @@ actor SessionStore {
             if event.event == "Stop" {
                 session.subagentState = SubagentState()
             }
+        } else if session.source == .agy {
+            // Surface user prompt and active tool directly from Agy hook payloads
+            // so the island row displays live context without a Claude JSONL parser.
+            if let prompt = event.lastUserInput, !prompt.isEmpty {
+                let firstUser = session.conversationInfo.firstUserMessage ?? prompt
+                let userDate = (session.conversationInfo.lastUserMessage == prompt)
+                    ? (session.conversationInfo.lastUserMessageDate ?? Date())
+                    : Date()
+                session.conversationInfo = ConversationInfo(
+                    summary: session.conversationInfo.summary,
+                    lastMessage: session.conversationInfo.lastMessage,
+                    lastMessageRole: session.conversationInfo.lastMessageRole,
+                    lastToolName: session.conversationInfo.lastToolName,
+                    firstUserMessage: firstUser,
+                    lastUserMessage: prompt,
+                    lastUserMessageDate: userDate,
+                    usage: session.conversationInfo.usage
+                )
+            }
+            if event.event == "PreToolUse", let toolName = event.tool {
+                session.conversationInfo = ConversationInfo(
+                    summary: session.conversationInfo.summary,
+                    lastMessage: nil,
+                    lastMessageRole: "tool",
+                    lastToolName: toolName,
+                    firstUserMessage: session.conversationInfo.firstUserMessage,
+                    lastUserMessage: session.conversationInfo.lastUserMessage,
+                    lastUserMessageDate: session.conversationInfo.lastUserMessageDate,
+                    usage: session.conversationInfo.usage
+                )
+            } else if event.event == "Stop" || event.event == "SessionStart" {
+                session.conversationInfo = ConversationInfo(
+                    summary: session.conversationInfo.summary,
+                    lastMessage: nil,
+                    lastMessageRole: nil,
+                    lastToolName: nil,
+                    firstUserMessage: session.conversationInfo.firstUserMessage,
+                    lastUserMessage: session.conversationInfo.lastUserMessage,
+                    lastUserMessageDate: session.conversationInfo.lastUserMessageDate,
+                    usage: session.conversationInfo.usage
+                )
+            }
         }
 
         sessions[sessionId] = session
         publishState()
 
-        if event.shouldSyncFile {
+        if event.shouldSyncFile && (session.source == .claude || session.source == .codex) {
             scheduleFileSync(sessionId: sessionId, cwd: event.cwd)
         }
     }
@@ -1312,6 +1354,19 @@ actor SessionStore {
             return
         }
 
+        // Copilot and Agy don't use Claude's ~/.claude/projects JSONL format.
+        if let session = sessions[sessionId], session.source == .copilot || session.source == .agy {
+            await process(.historyLoaded(
+                sessionId: sessionId,
+                messages: [],
+                completedTools: [],
+                toolResults: [:],
+                structuredResults: [:],
+                conversationInfo: session.conversationInfo
+            ))
+            return
+        }
+
         // Parse file asynchronously
         let messages = await ConversationParser.shared.parseFullConversation(
             sessionId: sessionId,
@@ -1416,6 +1471,11 @@ actor SessionStore {
                 )
                 await self?.process(.fileUpdated(payload))
             }
+            return
+        }
+
+        // Copilot and Agy don't have Claude-format JSONL files to sync.
+        if let session = sessions[sessionId], session.source == .copilot || session.source == .agy {
             return
         }
 
@@ -1723,9 +1783,15 @@ actor SessionStore {
 
     private func publishState() {
         var values = Array(sessions.values)
-        // Hide Codex sessions when detection is disabled.
+        // Hide sessions for agents whose detection is disabled.
         if !AppSettings.enableCodexDetection {
             values.removeAll { $0.source == .codex }
+        }
+        if !AppSettings.enableCopilotDetection {
+            values.removeAll { $0.source == .copilot }
+        }
+        if !AppSettings.enableAgyDetection {
+            values.removeAll { $0.source == .agy }
         }
         let sortedSessions = values.sorted { $0.projectName < $1.projectName }
         sessionsSubject.send(sortedSessions)

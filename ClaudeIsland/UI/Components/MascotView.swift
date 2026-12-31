@@ -20,6 +20,8 @@ struct MascotView: View {
             CodexMascotView(pose: pose, size: size - 6)
         case .copilot:
             CopilotMascotView(pose: pose, size: size)
+        case .agy:
+            AgyMascotView(pose: pose, size: size)
         case .claude:
             CrabMascotView(pose: pose, size: size)
         }
@@ -38,6 +40,11 @@ struct MascotView: View {
         MascotView(source: .copilot, pose: .working, size: 32)
         MascotView(source: .copilot, pose: .alert, size: 32)
         MascotView(source: .copilot, pose: .happy, size: 32)
+
+        MascotView(source: .agy, pose: .idle, size: 32)
+        MascotView(source: .agy, pose: .working, size: 32)
+        MascotView(source: .agy, pose: .alert, size: 32)
+        MascotView(source: .agy, pose: .happy, size: 32)
         
         MascotView(source: .claude, pose: .idle, size: 32)
         MascotView(source: .claude, pose: .working, size: 32)

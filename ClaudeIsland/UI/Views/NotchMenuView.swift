@@ -23,6 +23,7 @@ struct NotchMenuView: View {
     @State private var codexDetectionEnabled: Bool = false
     @State private var codexNeedsTrust: Bool = false
     @State private var copilotDetectionEnabled: Bool = false
+    @State private var agyDetectionEnabled: Bool = false
     @State private var autoApprovalMode: AutoApprovalMode = .off
 
     var body: some View {
@@ -143,6 +144,27 @@ struct NotchMenuView: View {
                     Task { await SessionStore.shared.refreshPublish() }
                 }
 
+                MenuToggleRow(
+                    icon: "sparkle",
+                    label: "Agy Detection",
+                    isOn: agyDetectionEnabled
+                ) {
+                    if agyDetectionEnabled {
+                        AppSettings.enableAgyDetection = false
+                        agyDetectionEnabled = false
+                        DispatchQueue.global(qos: .utility).async {
+                            AgyHookInstaller.uninstall()
+                        }
+                    } else {
+                        AppSettings.enableAgyDetection = true
+                        agyDetectionEnabled = true
+                        DispatchQueue.global(qos: .utility).async {
+                            AgyHookInstaller.installIfNeeded()
+                        }
+                    }
+                    Task { await SessionStore.shared.refreshPublish() }
+                }
+
                 AutoApprovalModeRow(mode: autoApprovalMode) { newMode in
                     autoApprovalMode = newMode
                     AppSettings.autoApprovalMode = newMode
@@ -199,6 +221,7 @@ struct NotchMenuView: View {
         launchAtLogin = SMAppService.mainApp.status == .enabled
         codexDetectionEnabled = AppSettings.enableCodexDetection
         copilotDetectionEnabled = AppSettings.enableCopilotDetection
+        agyDetectionEnabled = AppSettings.enableAgyDetection
         autoApprovalMode = AppSettings.autoApprovalMode
         screenSelector.refreshScreens()
 

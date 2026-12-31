@@ -15,6 +15,7 @@ enum AgentSource: String, Codable, Sendable, Equatable, CaseIterable {
     case claude
     case codex
     case copilot
+    case agy
 
     /// Decode from the optional `source` field on a hook payload.
     /// nil / unknown → `.claude` (preserves legacy behaviour).
@@ -29,6 +30,7 @@ enum AgentSource: String, Codable, Sendable, Equatable, CaseIterable {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .copilot: return "Copilot"
+        case .agy: return "Agy"
         }
     }
 }

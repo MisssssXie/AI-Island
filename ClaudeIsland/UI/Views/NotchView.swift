@@ -359,15 +359,15 @@ struct NotchView: View {
 
     /// Sources to render as mascots in the header — falls back to a single
     /// idle Claude crab when nothing is busy, so the pill is never empty.
-    /// Capped at 2 so the pill doesn't keep growing as more agents pile on;
-    /// when there's overflow, the most urgent sources (alert > working >
-    /// happy) win the two slots.
+    /// Capped at 3 so Claude, Codex, and Agy can all appear side-by-side when
+    /// active simultaneously; if even more sources pile on, the most urgent
+    /// sources (alert > working > happy) win the slots.
     private var headerMascotSources: [AgentSource] {
         guard !busySources.isEmpty else { return [.claude] }
         return Array(
             busySources
                 .sorted { posePriority(aggregatePose(for: $0)) < posePriority(aggregatePose(for: $1)) }
-                .prefix(2)
+                .prefix(3)
         )
     }
 

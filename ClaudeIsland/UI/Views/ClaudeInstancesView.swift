@@ -476,6 +476,12 @@ struct SourceBadge: View {
                 text: "copilot",
                 color: TerminalColors.magenta
             )
+        case .agy:
+            PillBadge(
+                icon: "sparkle",
+                text: "agy",
+                color: TerminalColors.cyan
+            )
         case .claude:
             EmptyView()
         }

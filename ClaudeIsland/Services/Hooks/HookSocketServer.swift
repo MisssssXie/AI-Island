@@ -26,17 +26,19 @@ struct HookEvent: Codable, Sendable {
     let notificationType: String?
     let message: String?
 
-    // MARK: - Codex fields (all optional; absent on Claude payloads)
+    // MARK: - Multi-agent fields (all optional; absent on Claude payloads)
 
-    /// "claude" | "codex" — nil is treated as claude everywhere.
+    /// "claude" | "codex" | "copilot" | "agy" — nil is treated as claude everywhere.
     let source: String?
-    /// Codex rollout JSONL path (points straight at the transcript).
+    /// Transcript JSONL path (Codex rollout or Agy transcript).
     let transcriptPath: String?
     /// "cli" | "desktop" | "vscode" | "exec" for Codex sessions.
     let codexHost: String?
     /// Codex 0.144+：thread-spawn sub-agent 的 turn hook 才帶（= sub-agent 自己的
     /// thread id）。非 nil 即代表此事件來自 sub-agent thread，不應自成一列。
     let agentId: String?
+    /// Latest user prompt text provided directly in hook payload (used by Agy).
+    let lastUserInput: String?
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
@@ -49,6 +51,7 @@ struct HookEvent: Codable, Sendable {
         case transcriptPath = "transcript_path"
         case codexHost = "codex_host"
         case agentId = "agent_id"
+        case lastUserInput = "last_user_input"
     }
 
     /// Resolved agent source (defaults to claude).
@@ -58,7 +61,7 @@ struct HookEvent: Codable, Sendable {
     var isCodex: Bool { agentSource == .codex }
 
     /// Create a copy with updated toolUseId
-    init(sessionId: String, cwd: String, event: String, status: String, pid: Int?, tty: String?, tool: String?, toolInput: [String: AnyCodable]?, toolUseId: String?, notificationType: String?, message: String?, source: String? = nil, transcriptPath: String? = nil, codexHost: String? = nil, agentId: String? = nil) {
+    init(sessionId: String, cwd: String, event: String, status: String, pid: Int?, tty: String?, tool: String?, toolInput: [String: AnyCodable]?, toolUseId: String?, notificationType: String?, message: String?, source: String? = nil, transcriptPath: String? = nil, codexHost: String? = nil, agentId: String? = nil, lastUserInput: String? = nil) {
         self.sessionId = sessionId
         self.cwd = cwd
         self.event = event
@@ -74,6 +77,7 @@ struct HookEvent: Codable, Sendable {
         self.transcriptPath = transcriptPath
         self.codexHost = codexHost
         self.agentId = agentId
+        self.lastUserInput = lastUserInput
     }
 
     var sessionPhase: SessionPhase {
@@ -529,7 +533,8 @@ class HookSocketServer {
                 source: event.source,
                 transcriptPath: event.transcriptPath,
                 codexHost: event.codexHost,
-                agentId: event.agentId
+                agentId: event.agentId,
+                lastUserInput: event.lastUserInput
             )
 
             let pending = PendingPermission(

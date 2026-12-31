@@ -82,7 +82,7 @@ class NotchViewModel: ObservableObject {
             // + 4 dividers + padding). Picker expansion deltas added on top when expanded.
             return CGSize(
                 width: min(screenRect.width * 0.4, 480),
-                height: 620
+                height: 660
                     + screenSelector.expandedPickerHeight
                     + soundSelector.expandedPickerHeight
                     + claudeDirSelector.expandedPickerHeight

@@ -126,7 +126,7 @@ actor WindowFocuser {
 
         for (pid, info) in tree {
             let command = info.command.lowercased()
-            guard command.contains("claude") || command.contains("codex") else { continue }
+            guard command.contains("claude") || command.contains("codex") || command.contains("agy") else { continue }
             guard let processCwd = ProcessTreeBuilder.shared.getWorkingDirectory(forPid: pid),
                   processCwd == cwd else { continue }
 

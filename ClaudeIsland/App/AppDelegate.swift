@@ -17,8 +17,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     override init() {
-        userDriver = NotchUserDriver()
-        updater = SPUUpdater(
+        userDriver = NotchUserDriver() //  (SPUUserDriver 實作,攔 UI 事件)
+        updater = SPUUpdater( //  (Sparkle 引擎,管邏輯)
             hostBundle: Bundle.main,
             applicationBundle: Bundle.main,
             userDriver: userDriver,
@@ -35,6 +35,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Foundation.ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return
+        }
+
         if !ensureSingleInstance() {
             NSApplication.shared.terminate(nil)
             return
@@ -58,6 +62,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if copilotEnabled {
             DispatchQueue.global(qos: .utility).async {
                 CopilotHookInstaller.installIfNeeded()
+            }
+        }
+        let agyEnabled = AppSettings.enableAgyDetection
+        AppSettings.enableAgyDetection = agyEnabled
+        if agyEnabled {
+            DispatchQueue.global(qos: .utility).async {
+                AgyHookInstaller.installIfNeeded()
             }
         }
         NSApplication.shared.setActivationPolicy(.accessory)

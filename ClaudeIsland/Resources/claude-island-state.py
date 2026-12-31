@@ -4,7 +4,7 @@ Claude Island Hook
 - Sends session state to ClaudeIsland.app via Unix socket
 - For PermissionRequest/permissionRequest: waits for user decision from the app
 
-Serves three agents from one script:
+Serves four agents from one script:
 - Claude Code (default, no args) — original behaviour, unchanged.
 - OpenAI Codex (`--source codex`) — same socket protocol, plus a `source`
   marker, the rollout `transcript_path`, and process-tree host detection.
@@ -13,6 +13,9 @@ Serves three agents from one script:
   each hook's command via `--event <name>` instead. Copilot's permission
   hook also has its own output contract: `{"behavior", "message",
   "interrupt"}`, distinct from Claude/Codex's `hookSpecificOutput` wrapper.
+- Antigravity (`--source agy`) — camelCase protojson payload fields
+  (`conversationId`, `rootConversationId`, `hookEventName`, `toolCall`,
+  `lastUserInput`, `transcriptPath`) and strict protojson stdout contract.
 """
 import json
 import os
@@ -50,14 +53,14 @@ def _parse_event():
     return None
 
 
-def get_tty():
-    """Get the TTY of the Claude process (parent)"""
+def get_tty(target_pid=None):
+    """Get the TTY of the agent process (defaults to parent)"""
     import subprocess
 
-    # Get parent PID (Claude process)
-    ppid = os.getppid()
+    # Get target PID (defaults to parent agent process)
+    ppid = target_pid if target_pid is not None else os.getppid()
 
-    # Try to get TTY from ps command for the parent process
+    # Try to get TTY from ps command for the target process
     try:
         result = subprocess.run(
             ["ps", "-p", str(ppid), "-o", "tty="],
@@ -192,16 +195,93 @@ def detect_codex_host_and_pid(tty, session_id):
     return pid, host
 
 
+def _find_agy_pid():
+    """Find the owning Antigravity (`agy`) process PID, skipping any transient
+    `sh -c` wrapper that may sit between `agy` and this hook script."""
+    import subprocess
+
+    shells = {"sh", "bash", "zsh", "dash"}
+    ppid = os.getppid()
+
+    # Fast path: `sh -c 'python3 ...'` on macOS usually execs python3 directly,
+    # making `agy` our immediate parent. Avoid a full `ps -axo` scan when so.
+    try:
+        res = subprocess.run(
+            ["ps", "-p", str(ppid), "-o", "comm="],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        base = os.path.basename(res.stdout.strip()).lstrip("-")
+        if base and base not in shells:
+            return ppid
+    except Exception:
+        pass
+
+    procs = _build_process_map()
+    cur = ppid
+    fallback = None
+    seen = 0
+    while cur and cur > 1 and seen < 15:
+        entry = procs.get(cur)
+        if entry is None:
+            break
+        parent_pid, cmd = entry
+        first = cmd.split(None, 1)[0] if cmd else ""
+        base = os.path.basename(first).lstrip("-")
+        lowered = cmd.lower()
+        if base == "agy" or base.startswith("agy-") or "antigravity" in lowered or "language_server" in lowered:
+            return cur
+        if fallback is None and base and base not in shells:
+            fallback = cur
+        cur = parent_pid
+        seen += 1
+
+    return fallback if fallback is not None else ppid
+
+
+def _clean_agy_user_input(raw):
+    """Trim Antigravity's `lastUserInput` for single-line island display."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    # Strip <USER_REQUEST>...</USER_REQUEST> wrapper if present.
+    if text.startswith("<USER_REQUEST>") and "</USER_REQUEST>" in text:
+        inner = text[len("<USER_REQUEST>"):text.index("</USER_REQUEST>")].strip()
+        if inner:
+            text = inner
+    # Collapse newlines for single-line preview and bound size.
+    text = " ".join(text.split())
+    return text[:200] if len(text) > 200 else text
+
+
+def _emit_agy_output(event):
+    """Emit valid protojson stdout expected by Antigravity lifecycle hooks.
+    - Stop expects {"decision": ""} (non-"continue" allows stopping).
+    - PreToolUse emits nothing (matching Orca's antigravity-hook) so we never
+      override Antigravity's own tool permission prompt/policy.
+    - SessionStart / PreInvocation / PostToolUse emit {}."""
+    if event == "Stop":
+        print(json.dumps({"decision": ""}))
+    elif event == "PreToolUse":
+        pass
+    else:
+        print("{}")
+
+
 def send_event(state):
     """Send event to app, return response if any"""
     try:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(TIMEOUT_SECONDS)
+        is_approval = state.get("status") == "waiting_for_approval"
+        sock.settimeout(TIMEOUT_SECONDS if is_approval else 2)
         sock.connect(SOCKET_PATH)
         sock.sendall(json.dumps(state).encode())
 
         # For permission requests, wait for response
-        if state.get("status") == "waiting_for_approval":
+        if is_approval:
             response = sock.recv(4096)
             sock.close()
             if response:
@@ -220,8 +300,11 @@ def main():
     except json.JSONDecodeError:
         # 絕不以非零狀態碼結束：Copilot 的 preToolUse hook 遇到非零狀態碼時會採取封閉式失敗，
         # 並以「hook errored」拒絕工具呼叫，因此格式錯誤的酬載不應阻擋代理程式。
+        if SOURCE == "agy":
+            _emit_agy_output(_parse_event() or "")
         sys.exit(0)
 
+    tool_call = {}
     if SOURCE == "copilot":
         session_id = data.get("sessionId", "unknown")
         event = _parse_event() or "unknown"
@@ -235,6 +318,23 @@ def main():
                 tool_input = decoded if isinstance(decoded, dict) else {"raw": tool_input}
             except (json.JSONDecodeError, ValueError):
                 tool_input = {"raw": tool_input}
+    elif SOURCE == "agy":
+        session_id = data.get("conversationId") or "unknown"
+        event = data.get("hookEventName") or _parse_event() or ""
+        root_id = data.get("rootConversationId")
+        # Subagent turns run with a child conversationId under rootConversationId.
+        # Skip emitting them so they don't spawn duplicate island rows or let a
+        # subagent's Stop flip the parent session out of processing.
+        if root_id and session_id and root_id != session_id:
+            _emit_agy_output(event)
+            sys.exit(0)
+        workspace_paths = data.get("workspacePaths")
+        fallback_cwd = workspace_paths[0] if isinstance(workspace_paths, list) and workspace_paths else ""
+        cwd = data.get("cwd") or fallback_cwd or ""
+        raw_tool_call = data.get("toolCall")
+        tool_call = raw_tool_call if isinstance(raw_tool_call, dict) else {}
+        raw_args = tool_call.get("args")
+        tool_input = raw_args if isinstance(raw_args, dict) else {}
     else:
         session_id = data.get("session_id", "unknown")
         event = data.get("hook_event_name", "")
@@ -242,11 +342,17 @@ def main():
         tool_input = data.get("tool_input", {})
 
     # Get process info. For Codex, walk the ancestor chain to find the owning
-    # engine pid + host; Claude and Copilot use the direct parent pid.
-    tty = get_tty()
+    # engine pid + host; for Agy, skip any transient shell wrapper; Claude and
+    # Copilot use the direct parent pid.
     if SOURCE == "codex":
+        tty = get_tty()
         owner_pid, codex_host = detect_codex_host_and_pid(tty, session_id)
+    elif SOURCE == "agy":
+        owner_pid = _find_agy_pid()
+        tty = get_tty(owner_pid)
+        codex_host = None
     else:
+        tty = get_tty()
         owner_pid = os.getppid()
         codex_host = None
 
@@ -259,7 +365,7 @@ def main():
         "tty": tty,
     }
 
-    # Codex-only fields (absent on Claude payloads -> Swift treats as .claude)
+    # Source-specific fields (absent on Claude payloads -> Swift treats as .claude)
     if SOURCE == "codex":
         state["source"] = "codex"
         transcript_path = data.get("transcript_path")
@@ -277,29 +383,39 @@ def main():
             state["agent_id"] = agent_id
     elif SOURCE == "copilot":
         state["source"] = "copilot"
+    elif SOURCE == "agy":
+        state["source"] = "agy"
+        transcript_path = data.get("transcriptPath")
+        if transcript_path:
+            state["transcript_path"] = transcript_path
+        cleaned_input = _clean_agy_user_input(data.get("lastUserInput"))
+        if cleaned_input:
+            state["last_user_input"] = cleaned_input
 
     # Map events to status
-    if event == "UserPromptSubmit":
-        # User just sent a message - Claude is now processing
+    if event == "UserPromptSubmit" or event == "PreInvocation":
+        # User just sent a message or Antigravity started a model invocation
         state["status"] = "processing"
 
     elif event == "PreToolUse":
         state["status"] = "running_tool"
-        state["tool"] = data.get("tool_name")
+        state["tool"] = tool_call.get("name") if SOURCE == "agy" else data.get("tool_name")
         state["tool_input"] = tool_input
         # Send tool_use_id to Swift for caching
-        tool_use_id_from_event = data.get("tool_use_id")
+        tool_use_id_from_event = tool_call.get("id") if SOURCE == "agy" else data.get("tool_use_id")
         if tool_use_id_from_event:
             state["tool_use_id"] = tool_use_id_from_event
 
     elif event == "PostToolUse":
         state["status"] = "processing"
-        state["tool"] = data.get("tool_name")
+        state["tool"] = tool_call.get("name") if SOURCE == "agy" else data.get("tool_name")
         state["tool_input"] = tool_input
         # Send tool_use_id so Swift can cancel the specific pending permission
-        tool_use_id_from_event = data.get("tool_use_id")
+        tool_use_id_from_event = tool_call.get("id") if SOURCE == "agy" else data.get("tool_use_id")
         if tool_use_id_from_event:
             state["tool_use_id"] = tool_use_id_from_event
+        if SOURCE == "agy" and data.get("error"):
+            state["tool_error"] = data.get("error")
 
     elif event == "PostToolUseFailure":
         # Tool errored or was interrupted — main session continues processing
@@ -375,6 +491,8 @@ def main():
 
     elif event == "Stop":
         state["status"] = "waiting_for_input"
+        if SOURCE == "agy" and data.get("error"):
+            state["stop_error"] = data.get("error")
 
     elif event == "StopFailure":
         # Turn ended via API error (rate limit, auth, billing). Mark waiting
@@ -490,6 +608,9 @@ def main():
 
     # Send to socket (fire and forget for non-permission events)
     send_event(state)
+
+    if SOURCE == "agy":
+        _emit_agy_output(event)
 
 
 if __name__ == "__main__":

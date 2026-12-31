@@ -41,6 +41,7 @@ enum AppSettings {
         static let claudeDirectoryName = "claudeDirectoryName"
         static let enableCodexDetection = "enableCodexDetection"
         static let enableCopilotDetection = "enableCopilotDetection"
+        static let enableAgyDetection = "enableAgyDetection"
         static let autoApprovalMode = "autoApprovalMode"
         static let autoApproveDenyPatterns = "autoApproveDenyPatterns"
     }
@@ -105,6 +106,27 @@ enum AppSettings {
         }
         set {
             defaults.set(newValue, forKey: Keys.enableCopilotDetection)
+        }
+    }
+
+    // MARK: - Agy Detection
+
+    /// Whether to detect and display Antigravity (`agy`) sessions.
+    /// Defaults to on when an Antigravity config/CLI installation exists on first launch.
+    static var enableAgyDetection: Bool {
+        get {
+            if let value = defaults.object(forKey: Keys.enableAgyDetection) as? Bool {
+                return value
+            }
+            let home = NSHomeDirectory()
+            let fm = FileManager.default
+            return fm.fileExists(atPath: home + "/.gemini/config")
+                || fm.fileExists(atPath: home + "/.gemini/antigravity-cli")
+                || fm.fileExists(atPath: home + "/.gemini/antigravity")
+                || fm.fileExists(atPath: home + "/.local/bin/agy")
+        }
+        set {
+            defaults.set(newValue, forKey: Keys.enableAgyDetection)
         }
     }
 
