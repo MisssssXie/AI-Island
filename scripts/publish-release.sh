@@ -43,6 +43,7 @@ SPARKLE_SIGN=""
 GENERATE_APPCAST=""
 
 POSSIBLE_PATHS=(
+    "$BUILD_DIR/derived/SourcePackages/artifacts/sparkle/Sparkle/bin"
     "$HOME/Library/Developer/Xcode/DerivedData/ClaudeIsland-*/SourcePackages/artifacts/sparkle/Sparkle/bin"
 )
 

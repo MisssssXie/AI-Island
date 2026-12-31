@@ -1,6 +1,6 @@
 #!/bin/bash
 # 簡易打包腳本：Build Release + 產生可拖拉安裝的 DMG
-set -e
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
